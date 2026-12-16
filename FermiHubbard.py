@@ -1,11 +1,12 @@
 '''
 Fermi Hubbard model
-Taking the second quantised hamiltonian and transforming it into a qubit hamiltonian
-and then transforming into a matrix
+Taking the second quantised hamiltonian, transforming it into a qubit hamiltonian and then into a sparse matrix
 
-Produces fermihubbard_matrix
+Produces fermihubbard_subspace(U, L)
 '''
 import numpy as np
+import scipy.sparse as sp
+from scipy.sparse.linalg import eigsh
 from qiskit_nature.second_q.hamiltonians import FermiHubbardModel
 from qiskit_nature.second_q.hamiltonians.lattices import (
     LineLattice,
@@ -15,13 +16,19 @@ from qiskit_nature.second_q.problems import LatticeModelProblem
 from qiskit_nature.second_q.mappers import JordanWignerMapper
 from dataclasses import dataclass
 
-def second_quantised_H(U):
+'''
+Number of lattice sites L
+L is be even so half filling has N_up = N_dn = L/2
+'''
+n_sites = 2
+
+def second_quantised_H(U, L=n_sites):
     '''
-    Function on strength of onsite interactions U
-    Returns fermihubbard_op, the second quantised hamiltonian (before any mapping)
+    function on strength of onsite interactions U and number of sites L
+    returns fermihubbard_op, second quantised hamiltonian
     '''
-    # LineLattice initialises the space in which the fermi hubbard model exists, 2 site system
-    line_lattice = LineLattice(num_nodes=2, boundary_condition=BoundaryCondition.OPEN)
+    # LineLattice initialises the space in which the fermi hubbard model exists, L site open chain
+    line_lattice = LineLattice(num_nodes=L, boundary_condition=BoundaryCondition.OPEN)
 
     '''
     Creating the fermi hubbard model
@@ -43,67 +50,113 @@ def second_quantised_H(U):
     fermihubbard_op, _ = fermihubbard_problem.second_q_ops() # Fermihubbar_op is the 2nd quantised H
     return fermihubbard_op
 
-def fermihubbardmodel(U):
+def fermihubbardmodel(U, L=n_sites):
     '''
-    Function on strength of onsite interactions U
-    Returns H, the full fermi hubbard matrix
-            num_electrons, electron counting matrix (number of electrons in a given quantum state)
+    returns qubit_H, JW mapped qubit hamiltonian
     '''
-    fermihubbard_op = second_quantised_H(U) # the 2nd quantised H
+    fermihubbard_op = second_quantised_H(U, L) # the 2nd quantised H
 
-    # Fermihubbard_op --JW mapping--> qubit hamiltonian --> matrix form --> array
+    # Fermihubbard_op --JW mapping--> qubit hamiltonian --> sparse matrix
     mapper = JordanWignerMapper()
     qubit_H = mapper.map(fermihubbard_op)
-    H_full = qubit_H.to_matrix(sparse=True).toarray()
+    H_full = sp.csr_matrix(qubit_H.to_matrix(sparse=True))
 
     return qubit_H, H_full
 
-def half_filling_indices(H, tol=1e-9):
+def spin_orbitals(L):
     '''
-    Indices of the 16x16 matrix
+    spin orbitals are in an interleaved order
+    returns (up, dn), qubit indices of the spin up and spin down orbitals
     '''
+    return tuple(range(0, 2 * L, 2)), tuple(range(1, 2 * L, 2))
 
-    H = np.asarray(H)
-    idx = np.arange(16)
-    bit = lambda j: (idx >> j) & 1
-    for up in ((0, 1), (2, 3), (0, 2), (1, 3)):
-        dn = tuple(sorted(set(range(4)) - set(up)))
-
-        N_up = np.diag(sum(bit(j) for j in up).astype(float))
-        N_dn = np.diag(sum(bit(j) for j in dn).astype(float))
-        if np.linalg.norm(H @ N_up - N_up @ H) < tol and np.linalg.norm(H @ N_dn - N_dn @ H) < tol:
-            break
-    else:
-        raise ValueError("check line lattice size")
-
-    return [i for i in range(16)
-               if sum((i >> j) & 1 for j in up) == 1 and sum((i >> j) & 1 for j in dn) == 1]
-    
-def half_filling_regime(H, tol=1e-9):
+def half_filling_indices(H, L, tol=1e-9):
     '''
-    Slicing the 16x16 matrix down to a 4x4
+    indices of the full 2^(2L) sparse matrix H with N_up = N_dn = L/2
+    checks H conserves N_up and N_dn with the interleaved ordering
     '''
-    keep = half_filling_indices(H, tol)
-    H = np.real(H[np.ix_(keep, keep)])
+    if L % 2:
+        raise ValueError(f"L={L} is odd: half filling needs N_up = N_dn = L/2, use an even number of sites")
 
-    # Neel determinants have no double occupancy -> diagonal energy = 0
-    neel = [k for k in range(4) if abs(H[k, k]) < tol]
+    idx = np.arange(H.shape[0])
+    up, dn = spin_orbitals(L)
+    n_up = sum((idx >> j) & 1 for j in up)
+    n_dn = sum((idx >> j) & 1 for j in dn)
 
-    if not neel:
-        raise ValueError("non zero energy det in subspace")
+    # [H, N] = 0 with N diagonal  <=>  H_ij (n_j - n_i) = 0 for all i, j, only non zero H_ij need checking
+    H = H.tocoo()
+    nonzero = np.abs(H.data) > tol
+    rows, cols = H.row[nonzero], H.col[nonzero]
+    for n in (n_up, n_dn):
+        if np.any(n[rows] != n[cols]):
+            raise ValueError("H does not conserve N_up and N_dn: check spin orbital ordering")
 
-    return H, neel[0]
+    return list(np.flatnonzero((n_up == L // 2) & (n_dn == L // 2)))
 
-# creating class for the fermi hubbard model
+def neel_index(L):
+    '''
+    index in the full 2^(2L) space of the Neel determinant
+    '''
+    up, dn = spin_orbitals(L)
+    return sum(1 << (dn[i] if i % 2 == 0 else up[i]) for i in range(L))
+
+def half_filling_regime(H, L, tol=1e-9):
+    '''
+    slicing the full 2^(2L) matrix down to the half filled subspace
+    returns H, position of the Neel determinant in the subspace, keep (full space indices)
+    '''
+    keep = half_filling_indices(H, L, tol)
+    H = np.real(H[keep][:, keep].toarray())
+
+    neel = keep.index(neel_index(L))
+    # Neel determinant has no double occupancy -> diagonal energy = 0
+    if abs(H[neel, neel]) > tol:
+        raise ValueError("Neel determinant has non zero diagonal energy")
+
+    return H, neel, keep
+
+def spectrum_bounds(H, dense_below=512):
+    '''
+    lowest and highest eigenvalue of a sparse hermitian matrix
+    '''
+    if H.shape[0] <= dense_below:
+        e = np.linalg.eigvalsh(H.toarray())
+        return e[0], e[-1]
+    lo = eigsh(H, k=1, which="SA", return_eigenvectors=False)[0]
+    hi = eigsh(H, k=1, which="LA", return_eigenvectors=False)[0]
+    return lo, hi
+
+# class for the fermi hubbard model
 @dataclass
 class FermiHubbard_class:
     U: float
+    L: int # number of sites
     qubit_H: object # used for alpha value
-    H_full: np.ndarray # full 16x16 matrix
-    H: np.ndarray # half filled 4x4 Hamiltonian
+    H_full: sp.csr_matrix # full 2^(2L) x 2^(2L) matrix, sparse
+    H: np.ndarray # half filled subspace Hamiltonian
     E: np.ndarray
     V: np.ndarray
-    neel: int
+    neel: int # position of the Neel determinant in the subspace
+    keep: list # full space indices of the half filled subspace
+
+    @property
+    def dim_full(self):
+        # dimension of the full space, 2^(2L)
+        return self.H_full.shape[0]
+
+    @property
+    def neel_full(self):
+        # Neel determinant in the full space
+        out = np.zeros(self.dim_full)
+        out[self.keep[self.neel]] = 1.0
+        return out
+
+    @property
+    def ground_full(self):
+        # exact ground state in the full space
+        out = np.zeros(self.dim_full)
+        out[self.keep] = self.V[:, 0]
+        return out
 
     @property
     def E0(self):
@@ -119,13 +172,13 @@ class FermiHubbard_class:
     def gap(self):
         return self.E1 - self.E0
 
-# Calling the model and the slicing function to create the fermihubbard 4x4 matrix
-def fermihubbard_subspace(U):
-    qubit_H, H_full = fermihubbardmodel(U)
-    H, neel = half_filling_regime(H_full)
+# Calling the model and the slicing function to create the fermihubbard subspace matrix
+def fermihubbard_subspace(U, L=n_sites):
+    qubit_H, H_full = fermihubbardmodel(U, L)
+    H, neel, keep = half_filling_regime(H_full, L)
     E, V = np.linalg.eigh(H)
-    return FermiHubbard_class(U=U, qubit_H=qubit_H, H_full=H_full, H=H, E=E, V=V, neel=neel)
+    return FermiHubbard_class(U=U, L=L, qubit_H=qubit_H, H_full=H_full, H=H, E=E, V=V, neel=neel, keep=keep)
 
-# Defining exact theoretical groundstate energy
+# exact theoretical groundstate energy for 2 site
 def analytic_E0(U):
     return U / 2 - np.sqrt(U ** 2 / 4 + 4 * (-1) **2)

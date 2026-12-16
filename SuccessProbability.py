@@ -20,7 +20,7 @@ from Projectors import (
     step,
     )
 from ApplyingProjector import estimate_energy_and_range
-from FermiHubbard import fermihubbard_subspace
+from FermiHubbard import fermihubbard_subspace, spectrum_bounds
 from HartreeFock import hartree_fock_state
 
 '''
@@ -131,6 +131,36 @@ def p_succ_wallcheb_P2_approx(alpha, m):
 
 
 '''
+Applying the polynomials directly to a state with sparse matrix-vector products instead of diagonalisation
+'''
+
+def wallcheb_factor(H, psi, S, R, a, alpha):
+    '''
+    one product form factor (H~ - a_v) / alpha_v acting on psi, H~ = 2(H - S)/R - 1
+    '''
+    return ((2 / R) * (H @ psi) - (2 * S / R + 1 + a) * psi) / alpha
+
+def apply_wallcheb_product(H, psi, S, R, alphas):
+    '''
+    PRODUCT form, eq. 35: prod_v (H~ - a~_v) / alpha_v acting on psi, one factor at a time
+    '''
+    for a, alpha in zip(wallcheb_nodes_scaled(len(alphas)), alphas):
+        psi = wallcheb_factor(H, psi, S, R, a, alpha)
+    return psi
+
+def apply_cheb_series(H, psi, coefs, shift, scale):
+    '''
+    sum_k coefs_k T_k(A) psi with A = (H - shift) / scale
+    gives the same as V f(E) V^T psi, without needing the eigenvectors V
+    '''
+    psi = np.asarray(psi, dtype=complex)
+    A = lambda v: (H @ v - shift * v) / scale
+    b1 = np.zeros_like(psi); b2 = np.zeros_like(psi)
+    for c in coefs[:0:-1]: # c_n, ..., c_1
+        b1, b2 = 2 * A(b1) - b2 + c * psi, b1
+    return A(b1) - b2 + coefs[0] * psi
+
+'''
 2. Delta function 
 (eqs 9., E16-19)
 '''
@@ -154,7 +184,8 @@ def success_results(subspace, psi0, ground_state_energy, m=10):
     c = subspace.V.T @ psi0
 
     alpha_wall = lcu_alpha(subspace.qubit_H, 2/R, -(2*S/R+1))
-    norm = np.max(np.abs(2*(np.linalg.eigvalsh(subspace.H_full)-S)/R-1))
+    # norm H from the min, max eigenvalues of H only
+    norm = np.max(np.abs(2*(np.array(spectrum_bounds(subspace.H_full))-S)/R-1))
     assert alpha_wall >= norm - 1e-9, f"alpha = {alpha_wall:.3f} < ||H-|| = {norm:.3f}: not a valid block encoding"
 
     alphas = product_alphas(subspace.qubit_H, S, R, m)

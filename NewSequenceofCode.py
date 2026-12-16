@@ -4,9 +4,8 @@ Applying the wall-Chebyshev projector factor by factor with a (sampled) Hamilton
 
 import numpy as np
 
-from FermiHubbard import half_filling_indices
 from ApplyingProjector import estimate_energy_and_range
-from SuccessProbability import lcu_alpha, wallcheb_nodes_scaled
+from SuccessProbability import lcu_alpha, wallcheb_nodes_scaled, wallcheb_factor
 
 def evaulate(sampled_H, subspace, use_exact_S, m, factors_per_sample=1, mapper=None):
     '''
@@ -18,13 +17,11 @@ def evaulate(sampled_H, subspace, use_exact_S, m, factors_per_sample=1, mapper=N
     mapper: None if sampled_H already is a qubit Hamiltonian (Pauli sampling)
             JW mapping if sampled_H is a Fermionic0p
     '''
-    # full problem in the 16 dimensional space
-    H_full = subspace.qubit_H.to_matrix(sparse=True).toarray()
-    keep = half_filling_indices(H_full)
-    psi = np.zeros(16); psi[keep[subspace.neel]] = 1.0 # Neel determinant
-    true_ground = np.zeros(16); true_ground[keep] = subspace.V[:,0] # true ground state
+    # problem in the 2^(2L) dimensional space
+    H_full = subspace.H_full
+    psi = subspace.neel_full # Neel determinant
+    true_ground = subspace.ground_full # true ground state
     S, R = estimate_energy_and_range(subspace, use_exact_S)
-    I = np.eye(16)
 
     # the m nodes a_v of the wall-Chebyshev polynomial in the H_tilde variable
     nodes = wallcheb_nodes_scaled(m)
@@ -37,12 +34,11 @@ def evaulate(sampled_H, subspace, use_exact_S, m, factors_per_sample=1, mapper=N
             if mapper is not None: # fermionic sampling: second quantised H is mapped now
                 H_s = mapper.map(H_s)
             H_s_qubit = H_s
-            H_s = H_s.to_matrix(sparse=True).toarray()
-            H_tilde = 2 * (H_s - S * I) / R - I
+            H_s = H_s.to_matrix(sparse=True)
 
         # LCU 1-norm of Hs_tilde - av from this factor's sampled H
         alphas[v] = lcu_alpha(H_s_qubit, 2/R, -(2*S/R + 1 + nodes[v]))
-        psi = (H_tilde @ psi - nodes[v] * psi) / alphas[v]
+        psi = wallcheb_factor(H_s, psi, S, R, nodes[v], alphas[v]) # (H~ - a_v) psi / alpha_v
 
     p = np.vdot(psi, psi).real
 

@@ -3,7 +3,7 @@
 import numpy as np
 import matplotlib.pyplot as plt
 
-from ComparingSamplingFig import series_pauli, series_fermionic, U, exact_S, n_runs, p_lim
+from ComparingSamplingFig import series_pauli, series_fermionic, L, U, exact_S, n_runs, p_lim
 
 
 def plot_p_vs_fidelity(series, title, filename):
@@ -36,11 +36,11 @@ if __name__ == "__main__":
     S_label = "E0" if exact_S else "HF"
 
     plot_p_vs_fidelity(series_fermionic,
-                       title=f"wall-Chebyshev, U = {U}, S = {S_label}, fermionic sampling vs full H, "
+                       title=f"wall-Chebyshev, L = {L}, U = {U}, S = {S_label}, fermionic sampling vs full H, "
                              f"{n_runs} runs",
                        filename="FidelityVsP_fermionic.png")
 
     plot_p_vs_fidelity(series_pauli,
-                       title=f"wall-Chebyshev, U = {U}, S = {S_label}, Pauli sampling vs full H, "
+                       title=f"wall-Chebyshev, L = {L}, U = {U}, S = {S_label}, Pauli sampling vs full H, "
                              f"{n_runs} runs",
                        filename="FidelityVsP_pauli.png")

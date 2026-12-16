@@ -11,7 +11,6 @@ from numpy.polynomial import chebyshev as Cheb
 from qiskit_nature.second_q.mappers import JordanWignerMapper
 from qiskit.quantum_info import SparsePauliOp
 
-from FermiHubbard import half_filling_indices
 from ApplyingProjector import estimate_energy_and_range
 from Projectors import (
     wall_cheb_coefs,
@@ -19,7 +18,8 @@ from Projectors import (
     step_func,
     step
     )
-from SuccessProbability import lcu_alpha, wallcheb_P2, product_alphas, wallcheb_product
+from SuccessProbability import (lcu_alpha, wallcheb_P2, product_alphas,
+                                apply_wallcheb_product, apply_cheb_series)
 from FermiHubbard import fermihubbard_subspace
 
 '''
@@ -97,23 +97,22 @@ def evaluate(sampled_op, subspace, ground_state_energy, m=10, deg=1000, epsilon=
     - S and R come from full hamiltonian
     - alpha is the LCU 1-norm of the sampled operator
     - energy and fidelity are measured against the full hamiltonian and ground state
-    - now using the full 16x16 space
-
+    - now using the full 2^(2L) x 2^(2L) space
+    - no diagonalisation: each projector polynomial is applied to the Neel state with sparse matrix-vector
+      products
     wall-Chebyshev results:
         "wall_cheb_product": product of LCUs, eq. 35, each factor has its own alpha_v
         "wall_cheb_P2": GQSVT with rescaled nodes, eq. 42
         "wall_cheb_P1": GQSVT direct encoding, eq. 40
     '''
-    # Full problem embedded in the 16x16 space
-    H_full = subspace.qubit_H.to_matrix(sparse=True).toarray()
-    keep = half_filling_indices(H_full)
-    psi = np.zeros(16); psi[keep[subspace.neel]] = 1.0 # Neel determinant
-    ground = np.zeros(16); ground[keep] = subspace.V[:, 0]
+    # Full problem embedded in the 2^(2L) space
+    H_full = subspace.H_full
+    psi = subspace.neel_full # Neel determinant
+    ground = subspace.ground_full
     S, R = estimate_energy_and_range(subspace, ground_state_energy)
 
-    # the sampled hamiltonian, its eigenstates and the neel state's overlap with them
-    E, V = np.linalg.eigh(sampled_op.to_matrix(sparse=True).toarray())
-    c = V.conj().T @ psi
+    # the sampled hamiltonian as a sparse matrix
+    H_s = sampled_op.to_matrix(sparse=True)
 
     # alpha of each projector using sampled H
     alpha_wall = lcu_alpha(sampled_op, 2/R, -(2*S/R+1)) # alpha of H_tilde (P1 and P2)
@@ -123,19 +122,23 @@ def evaluate(sampled_op, subspace, ground_state_energy, m=10, deg=1000, epsilon=
     coefs, _ = step_func(deg, delta=g / 4, mu=g / 2, epsilon=epsilon)
     coefs /= max(1.0, np.max(np.abs(step(np.linspace(-1, 1, 4000), coefs))))
 
-    x = 2 * (E - S) / R - 1 # eigenvalues of H~
-    weights = {
-        "wall_cheb_product": wallcheb_product(x, alpha_product),                     
-        "wall_cheb_P2": wallcheb_P2(x / alpha_wall, alpha_wall, m),                   
-        "wall_cheb_P1": Cheb.chebval(x / alpha_wall, wall_cheb_coefs(m)),           
-        "delta_func": delta_func((E - S) / alpha_stepdelta, m // 2, g),
-        "step_func": step((E - S) / alpha_stepdelta, coefs),
+    # H~ = 2(H - S)/R - 1 = (H - (S + R/2)) / (R/2), the P1 and P2 variable is H~ / alpha_wall
+    shift_wall, scale_wall = S + R / 2, alpha_wall * R / 2
+    P2_coefs = Cheb.chebinterpolate(lambda y: wallcheb_P2(y, alpha_wall, m), m)
+    delta_coefs = Cheb.chebinterpolate(lambda y: delta_func(y, m // 2, g), 2 * (m // 2))
+
+    # projector applied to the Neel state, (H - S) / alpha_stepdelta is the delta and step variable
+    outputs = {
+        "wall_cheb_product": apply_wallcheb_product(H_s, psi, S, R, alpha_product),
+        "wall_cheb_P2": apply_cheb_series(H_s, psi, P2_coefs, shift_wall, scale_wall),
+        "wall_cheb_P1": apply_cheb_series(H_s, psi, wall_cheb_coefs(m), shift_wall, scale_wall),
+        "delta_func": apply_cheb_series(H_s, psi, delta_coefs, S, alpha_stepdelta),
+        "step_func": apply_cheb_series(H_s, psi, coefs, S, alpha_stepdelta),
     }
 
     out = dict(alpha_wall=alpha_wall, alpha_product=alpha_product, alpha_stepdelta=alpha_stepdelta,
                n_pauli=len(sampled_op.simplify().to_list()))
-    for name, w in weights.items():
-        psi_out = V @ (w * c)
+    for name, psi_out in outputs.items():
         p = np.vdot(psi_out, psi_out).real
         out[name] = (dict(p=p, energy=np.vdot(psi_out, H_full @ psi_out).real / p,
                         fidelity=abs(np.vdot(ground, psi_out))**2 / p)

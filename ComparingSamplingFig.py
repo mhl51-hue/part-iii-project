@@ -1,16 +1,14 @@
 """
-Compares Hamiltonian sampling methods for the wall-Chebyshev ground state preparation
-of the two-site Fermi-Hubbard model
+Compares Hamiltonian sampling methods for the wall-Chebyshev ground state preparation of the L-site Fermi-Hubbard model
 
-Produces two figures, each showing fidelity with the true ground state and success
-probability against polynomial order m
+Produces two figures, each showing fidelity with the true ground state and success probability against polynomial order m
 """
 
 import numpy as np
 import matplotlib.pyplot as plt
 from qiskit_nature.second_q.mappers import JordanWignerMapper
 
-from FermiHubbard import fermihubbard_subspace, second_quantised_H
+from FermiHubbard import fermihubbard_subspace, second_quantised_H, n_sites
 from DeterministicSampling import pauli_truncate, evaluate
 from PauliSampling import (rand_pauli_sampler_with_replacement, rand_pauli_sampler_without_replacement,
                             hybrid_sampling)
@@ -22,6 +20,7 @@ from FermionicSampling import (fermionic_groups, rand_fermionic_sampler_with_rep
 '''
 Setting different parameters
 '''
+L = n_sites # number of sites, set in FermiHubbard
 U = 2 # on-site interaction strength
 exact_S = True # True: S = E0, False: S = Hartree-Fock energy
 m_vals = np.arange(1, 25) # orders of the polynomial expansion
@@ -130,7 +129,7 @@ def plot_comparison(series, title, filename, legend_fontsize):
 Hamiltonians
 '''
 
-subspace = fermihubbard_subspace(U)
+subspace = fermihubbard_subspace(U, L)
 H_full = subspace.qubit_H
 H_truncated = pauli_truncate(H_full, n_keep_p)
 
@@ -162,7 +161,7 @@ hybrid_H = hybrid_sampling(H_full, n_keep=n_keep_hybrid_p, n_draws=n_draws_hybri
 Fermionic Sampling
 '''
 
-groups = fermionic_groups(second_quantised_H(U), JordanWignerMapper())
+groups = fermionic_groups(second_quantised_H(U, L), JordanWignerMapper())
 
 # Random sampling with replacement
 with_rep_f = rand_fermionic_sampler_with_replacement(groups, n_draws=n_draws_f, seed=0)
@@ -213,12 +212,12 @@ if __name__ == "__main__":
     S_label = "E0" if exact_S else "HF"
 
     plot_comparison(series_pauli,
-                    title=f"wall-Chebyshev, U = {U}, S = {S_label}, Pauli sampling, {n_runs} runs for stochastic methods",
+                    title=f"wall-Chebyshev, L = {L}, U = {U}, S = {S_label}, Pauli sampling, {n_runs} runs for stochastic methods",
                     filename="ComparingSampling_pauli.png",
                     legend_fontsize=8)
 
     plot_comparison(series_fermionic,
-                    title=f"wall-Chebyshev, U = {U}, S = {S_label}, fermionic sampling, "
+                    title=f"wall-Chebyshev, L = {L}, U = {U}, S = {S_label}, fermionic sampling, "
                           f"{n_runs} runs for stochastic methods",
                     filename="ComparingSampling_fermionic.png",
                     legend_fontsize=7)
