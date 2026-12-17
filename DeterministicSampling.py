@@ -1,6 +1,6 @@
 '''
 Deterministic sampling the terms of the Hamiltonian
-1. defining the truncation and % of hamiltonian functions
+1. defining the truncation and sampling size functions
 2. pauli sampling
 3. second quantised sampling
 4. evaluating the projectors with the sampled hamiltonian
@@ -36,17 +36,17 @@ def keep_n_largest(weights, n):
     order = np.argsort(-weights, kind="stable")[:n]
     return order
 
-# By percentage of the full Hamiltonian
-def keep_weight_fraction(weights, fraction):
+# Sampling sizes as a fraction of the full Hamiltonian
+def n_from_fraction(fraction, n_total, at_most_total=True):
     '''
-    Indices of the weights of the terms that add up the a certain
-    percentage of the total Hamiltonian
-    Allows for truncation at a set weight fraction of terms
+    Number of terms (or draws) for a sampling size given as a fraction of the n_total terms of H,
+    so the same fraction samples the Hamiltonian to the same degree at every system size L
+    rounded to the nearest integer, at least 1
+    at_most_total: True for terms kept without replacement (cannot keep more than n_total),
+                   False for draws with replacement (fraction > 1 allowed)
     '''
-    weights = np.asarray(weights, dtype=float)
-    order = np.argsort(-weights, kind="stable")
-    cumulative = np.cumsum(weights[order])
-    return order[: np.searchsorted(cumulative, fraction*cumulative[-1] - 1e-12)+1]
+    n = max(1, int(round(fraction * n_total)))
+    return min(n, n_total) if at_most_total else n
 
 '''
 2. Pauli hamiltonian sampling
@@ -74,14 +74,6 @@ def pauli_truncate(op, n):
     ident, terms = pauli_terms(op)
     pauli_truncated = pauli_rebuild(ident, terms, keep_n_largest([abs(c) for _, c in terms], n))
     return pauli_truncated
-
-def pauli_weight(op, fraction):
-    '''
-    Keeping a fraction of the full hamiltonian
-    '''
-    ident, terms = pauli_terms(op)
-    pauli_weight = pauli_rebuild(ident, terms, keep_weight_fraction([abs(c) for _, c in terms], fraction))
-    return pauli_weight
 
 '''
 3. Second quantised hamiltonian sampling
@@ -154,7 +146,6 @@ if __name__ == "__main__":
 
     samples = [("no sampling", subspace.qubit_H)]
     samples += [(f"truncate n={n}", pauli_truncate(subspace.qubit_H, n))for n in range(n_pauli - 1, 0, -2)]
-    samples += [(f"fraction f={f:.0%}", pauli_weight(subspace.qubit_H, f)) for f in (0.9, 0.7, 0.5)]
     exact = True
     for name, op in samples:
         r = evaluate(op, subspace, exact)

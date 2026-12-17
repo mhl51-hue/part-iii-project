@@ -9,7 +9,7 @@ import matplotlib.pyplot as plt
 from qiskit_nature.second_q.mappers import JordanWignerMapper
 
 from FermiHubbard import fermihubbard_subspace, second_quantised_H, n_sites
-from DeterministicSampling import pauli_truncate, evaluate
+from DeterministicSampling import pauli_truncate, evaluate, n_from_fraction
 from PauliSampling import (rand_pauli_sampler_with_replacement, rand_pauli_sampler_without_replacement,
                             hybrid_sampling)
 from NewSequenceofCode import average_over_runs_new
@@ -27,24 +27,26 @@ m_vals = np.arange(1, 25) # orders of the polynomial expansion
 n_runs = 50 # number of independent runs for each stochastic method
 per_sample = 1 # number of factors applied per sampled Hamiltonian
 
-# parameters for pauli
-n_keep_p = 7 # terms kept in deterministic truncation and random sampling without replacement
-n_draws_p = 11 # terms drawn in random sampling with replacement
-n_keep_hybrid_p = 4 # hybrid sampling: heaviest terms always kept
-n_draws_hybrid_p = 4 # plus this many drawn at random from the rest
+'''
+Sampling sizes, as fractions of the full Hamiltonian
+Each fraction is multiplied by the number of terms in H (Pauli strings, or fermionic groups) and rounded,
+ the same fractions sample H to the same degree at every system size L
+'''
+# parameters for pauli (fractions of the non-identity Pauli strings)
+frac_keep_p = 0.7 # kept in deterministic truncation and random sampling without replacement
+frac_draws_p = 1.1 # drawn in random sampling with replacement
+frac_keep_hybrid_p = 0.4 # hybrid sampling, heaviest terms always kept
+frac_draws_hybrid_p = 0.4 # plus this many drawn at random from the rest
 
 '''
 Fermionic sampling
-hamiltonian has 4 fermionic terms
-hopping up
-hopping down
-on site 0
-on site 1
+groups: one hopping group per bond (both spins and the conjugate together) and one on-site group per site,
+total of L-1 + L groups (3 at L=2, 7 at L=4, 11 at L=6)
 '''
-n_terms_f = 2 # terms kept in random sampling without replacement
-n_draws_f = 3 # terms drawn in random sampling with replacement
-n_keep_hybrid_f = 1 # hybrid sampling: heaviest terms always kept
-n_draws_hybrid_f = 1 # plus this many drawn at random from the rest
+frac_terms_f = 0.7 # kept in random sampling without replacement
+frac_draws_f = 1.1 # drawn in random sampling with replacement (can be > 1)
+frac_keep_hybrid_f = 0.4 # hybrid sampling, heaviest groups always kept
+frac_draws_hybrid_f = 0.4 # plus this many drawn at random from the rest
 
 def scan(H):
     '''
@@ -131,9 +133,15 @@ Hamiltonians
 
 subspace = fermihubbard_subspace(U, L)
 H_full = subspace.qubit_H
-H_truncated = pauli_truncate(H_full, n_keep_p)
-
 n_strings = len(H_full.simplify().to_list()) - 1 # number of non-identity Pauli strings in H_full
+
+# Pauli sampling sizes from the fractions
+n_keep_p = n_from_fraction(frac_keep_p, n_strings)
+n_draws_p = n_from_fraction(frac_draws_p, n_strings, at_most_total=False)
+n_keep_hybrid_p = n_from_fraction(frac_keep_hybrid_p, n_strings)
+n_draws_hybrid_p = n_from_fraction(frac_draws_hybrid_p, n_strings, at_most_total=False)
+
+H_truncated = pauli_truncate(H_full, n_keep_p)
 
 
 '''
@@ -162,6 +170,13 @@ Fermionic Sampling
 '''
 
 groups = fermionic_groups(second_quantised_H(U, L), JordanWignerMapper())
+n_groups = len(groups.groups)
+
+# fermionic sampling sizes from the fractions
+n_terms_f = n_from_fraction(frac_terms_f, n_groups)
+n_draws_f = n_from_fraction(frac_draws_f, n_groups, at_most_total=False)
+n_keep_hybrid_f = n_from_fraction(frac_keep_hybrid_f, n_groups)
+n_draws_hybrid_f = n_from_fraction(frac_draws_hybrid_f, n_groups, at_most_total=False)
 
 # Random sampling with replacement
 with_rep_f = rand_fermionic_sampler_with_replacement(groups, n_draws=n_draws_f, seed=0)
@@ -181,21 +196,21 @@ series_pauli = [
     full_H_series,
     #(f"deterministic truncation, n = {n_keep_p}",
      #F_truncated, p_truncated, "C0", "-"),
-    (f"random, with replacement ({n_draws_p} draws, {strings_per_sample(with_rep_H):.1f} strings)",
+    (f"random, with replacement ({n_draws_p} draws from {n_strings} strings, {strings_per_sample(with_rep_H):.1f} strings per sample)",
      F_mean_with_rep, p_with_rep, "C2", "-"),
-    (f"random, no replacement, reweighted (n = {n_keep_p}, {strings_per_sample(no_rep_H):.1f} strings)",
+    (f"random, no replacement, reweighted (n = {n_keep_p} of {n_strings} strings, {strings_per_sample(no_rep_H):.1f} strings per sample)",
      F_mean_no_rep, p_no_rep, "red", "-"),
-    (f"hybrid sampling (n = {n_keep_hybrid_p}, + {n_draws_hybrid_p} draws, {strings_per_sample(hybrid_H):.1f} strings)",
+    (f"hybrid sampling ({n_keep_hybrid_p} kept + {n_draws_hybrid_p} draws, of {n_strings} strings, {strings_per_sample(hybrid_H):.1f} strings per sample)",
      F_mean_hybrid, p_hybrid, "orange", "-"),
 ]
 
 series_fermionic = [
     full_H_series,
-    (f"random, with replacement ({n_draws_f} draws, {strings_per_sample(with_rep_f, groups.mapper):.1f} strings)",
+    (f"random, with replacement ({n_draws_f} draws from {n_groups} groups, {strings_per_sample(with_rep_f, groups.mapper):.1f} strings per sample)",
      F_mean_with_rep_f, p_with_rep_f, "C2", "-"),
-    (f"random, no replacement, reweighted ({n_terms_f} terms, {strings_per_sample(no_rep_f, groups.mapper):.1f} strings)",
+    (f"random, no replacement, reweighted ({n_terms_f} of {n_groups} groups, {strings_per_sample(no_rep_f, groups.mapper):.1f} strings per sample)",
      F_mean_no_rep_f, p_no_rep_f, "red", "-"),
-    (f"hybrid sampling ({n_keep_hybrid_f} + {n_draws_hybrid_f} draws, {strings_per_sample(hybrid_f, groups.mapper):.1f} strings)",
+    (f"hybrid sampling ({n_keep_hybrid_f} kept + {n_draws_hybrid_f} draws, of {n_groups} groups, {strings_per_sample(hybrid_f, groups.mapper):.1f} strings per sample)",
      F_mean_hybrid_f, p_hybrid_f, "orange", "-"),
 ]
 

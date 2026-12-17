@@ -2,12 +2,12 @@ import numpy as np
 import matplotlib.pyplot as plt
  
 from FermiHubbard import fermihubbard_subspace
-from DeterministicSampling import pauli_terms, evaluate
+from DeterministicSampling import pauli_terms, evaluate, n_from_fraction
 from PauliSampling import rand_pauli_sampler_without_replacement
 from NewSequenceofCode import average_over_runs_new
  
 U = 2
-n_terms = 6
+frac_terms = 0.6 # fraction of the non-identity Pauli strings kept (6 of 10 at L=2)
 n_runs = 50
 per_sample = 1                       
 show_bands = True
@@ -17,6 +17,7 @@ m_vals = np.arange(1, 25)
  
 subspace = fermihubbard_subspace(U)
 op = subspace.qubit_H
+n_terms = n_from_fraction(frac_terms, len(pauli_terms(op)[1]))
 sample_H = rand_pauli_sampler_without_replacement(op, n_terms, reweight=True, seed=0)
  
  

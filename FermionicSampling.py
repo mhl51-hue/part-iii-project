@@ -11,6 +11,7 @@ from qiskit_nature.second_q.operators import FermionicOp
 from qiskit_nature.second_q.mappers import JordanWignerMapper
 
 from PauliSampling import counts, selection, inclusion_probabilities
+from DeterministicSampling import n_from_fraction
 from FermiHubbard import fermihubbard_subspace, second_quantised_H
 from NewSequenceofCode import average_over_runs_new
 
@@ -197,10 +198,12 @@ if __name__ == "__main__":
     groups = fermionic_groups(second_quantised_H(U), JordanWignerMapper())
     groups.show()
 
-    n_terms = 2
-    n_draws = 3
-    n_keep_hybrid = 1
-    n_draws_hybrid = 1
+    # sampling sizes as fractions of the fermionic groups (2, 3, 1 + 1 of 3 at L=2)
+    n_groups = len(groups.groups)
+    n_terms = n_from_fraction(0.7, n_groups)
+    n_draws = n_from_fraction(1.1, n_groups, at_most_total=False)
+    n_keep_hybrid = n_from_fraction(0.4, n_groups)
+    n_draws_hybrid = n_from_fraction(0.4, n_groups, at_most_total=False)
 
     samplers = {
         "fermionic without rep, reweighted": rand_fermionic_sampler_without_replacement(groups, n_terms=n_terms, reweight=True, seed=0),

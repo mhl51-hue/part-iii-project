@@ -14,7 +14,7 @@ Stochastic methods that keep the same alpha
 import numpy as np
 from qiskit.quantum_info import SparsePauliOp
 
-from DeterministicSampling import pauli_terms, evaluate, pauli_truncate
+from DeterministicSampling import pauli_terms, evaluate, pauli_truncate, n_from_fraction
 from FermiHubbard import fermihubbard_subspace
 from NewSequenceofCode import average_over_runs_new
 
@@ -41,7 +41,7 @@ def inclusion_probabilities(weights, kept_terms, rand_num_gen, n_mc=4000):
         counts[kept_terms(selection(weights, rand_num_gen))] += 1
     return np.maximum(counts / n_mc, 1 / n_mc)
 
-def rand_pauli_sampler_without_replacement(full_H_op, n_terms=None, weight_fraction=None, reweight=False, seed=None, n_mc=4000):
+def rand_pauli_sampler_without_replacement(full_H_op, n_terms, reweight=False, seed=None, n_mc=4000):
     '''
     Returns one sampled H each time function is run
     full_H_op: full hamiltonian as a SparsePauliOp
@@ -123,10 +123,12 @@ if __name__ == "__main__":
     subspace = fermihubbard_subspace(U)
     H_full = subspace.qubit_H
 
-    n_keep = 7 
-    n_draws = 11
-    n_keep_hybrid = 4
-    n_draws_hybrid = 4
+    # sampling sizes as fractions of the non-identity Pauli strings (7, 11, 4 + 4 of 10 at L=2)
+    n_strings = len(pauli_terms(H_full)[1])
+    n_keep = n_from_fraction(0.7, n_strings)
+    n_draws = n_from_fraction(1.1, n_strings, at_most_total=False)
+    n_keep_hybrid = n_from_fraction(0.4, n_strings)
+    n_draws_hybrid = n_from_fraction(0.4, n_strings, at_most_total=False)
 
     hybrid_H = hybrid_sampling(H_full, n_keep=n_keep_hybrid, n_draws=n_draws_hybrid, seed=0)
     with_replacement_H = rand_pauli_sampler_with_replacement(H_full, n_draws=n_draws, seed=0)
